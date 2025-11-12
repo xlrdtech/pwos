@@ -1,0 +1,84 @@
+@echo off
+REM ============================================
+REM Arch Linux NVMe Boot via QEMU on Windows 11
+REM ============================================
+
+REM Configuration - MODIFY THESE
+SET QEMU_PATH=C:\Program Files\qemu
+SET DISK_NUMBER=1
+SET RAM=8G
+SET CPU_CORES=4
+SET CPU_THREADS=2
+
+REM Derived variables
+SET DISK=\\.\PhysicalDrive%DISK_NUMBER%
+SET EFI_CODE=%QEMU_PATH%\share\edk2-x86_64-code.fd
+SET EFI_VARS=efi-vars.fd
+
+REM Check if running as Administrator
+net session >nul 2>&1
+if %errorLevel% neq 0 (
+    echo ERROR: This script must be run as Administrator
+    echo Right-click and select "Run as administrator"
+    pause
+    exit /b 1
+)
+
+REM Check if QEMU exists
+if not exist "%QEMU_PATH%\qemu-system-x86_64.exe" (
+    echo ERROR: QEMU not found at %QEMU_PATH%
+    echo Please install QEMU or update QEMU_PATH variable
+    pause
+    exit /b 1
+)
+
+REM Create EFI vars file if it doesn't exist
+if not exist %EFI_VARS% (
+    echo Creating EFI variables file...
+    copy "%QEMU_PATH%\share\edk2-x86_64-vars.fd" %EFI_VARS%
+)
+
+echo ============================================
+echo Starting Arch Linux from NVMe Drive %DISK_NUMBER%
+echo RAM: %RAM%
+echo CPUs: %CPU_CORES% cores, %CPU_THREADS% threads
+echo ============================================
+echo.
+
+REM Launch QEMU with optimal settings
+"%QEMU_PATH%\qemu-system-x86_64.exe" ^
+  -name "Arch Linux NVMe" ^
+  -machine type=q35,accel=whpx ^
+  -cpu host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time ^
+  -smp cores=%CPU_CORES%,threads=%CPU_THREADS% ^
+  -m %RAM% ^
+  -drive if=pflash,format=raw,readonly=on,file="%EFI_CODE%" ^
+  -drive if=pflash,format=raw,file=%EFI_VARS% ^
+  -drive file=%DISK%,format=raw,if=virtio,cache=none,aio=threads,discard=unmap ^
+  -netdev user,id=net0,hostfwd=tcp::2222-:22,hostfwd=tcp::8080-:80 ^
+  -device virtio-net-pci,netdev=net0 ^
+  -vga virtio ^
+  -display sdl,gl=on ^
+  -device virtio-balloon ^
+  -device virtio-rng-pci ^
+  -device qemu-xhci,id=xhci ^
+  -device usb-tablet,bus=xhci.0 ^
+  -device usb-kbd,bus=xhci.0 ^
+  -rtc base=localtime,clock=host ^
+  -boot order=c ^
+  -monitor stdio
+
+if %errorLevel% neq 0 (
+    echo.
+    echo ============================================
+    echo ERROR: Failed to start VM
+    echo.
+    echo Common solutions:
+    echo 1. Ensure Windows Hypervisor Platform is enabled
+    echo 2. Verify disk number is correct
+    echo 3. Close any apps using the NVMe drive
+    echo 4. Disable BitLocker on the drive
+    echo 5. Try running: powercfg /h off
+    echo ============================================
+    pause
+)
